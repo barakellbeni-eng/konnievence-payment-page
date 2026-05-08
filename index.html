@@ -51,10 +51,10 @@
     .pay-btn:active { opacity: 0.8; }
     .note { color: #555; font-size: 12px; text-align: center; max-width: 400px; }
     .loading { color: #888; font-size: 14px; }
-    .error { color: #e74c3c; font-size: 14px; text-align: center; max-width: 400px; }
-    .success { display: none; text-align: center; padding: 40px 20px; }
-    .success h2 { font-size: 24px; margin-bottom: 8px; }
-    .success p { color: #888; font-size: 14px; line-height: 1.6; }
+    .error { color: #e74c3c; font-size: 14px; text-align: center; max-width: 400px; line-height: 1.6; }
+    #success-view { display: none; text-align: center; padding: 40px 20px; }
+    #success-view h2 { font-size: 24px; margin-bottom: 8px; }
+    #success-view p { color: #888; font-size: 14px; line-height: 1.6; }
     .checkmark { font-size: 60px; margin-bottom: 16px; }
   </style>
 </head>
@@ -69,7 +69,7 @@
     <p class="error" id="error-msg">Une erreur est survenue.</p>
   </div>
 
-  <div id="payment-view" style="display:none">
+  <div id="payment-view" style="display:none; flex-direction:column; align-items:center; width:100%">
     <div class="card">
       <div class="content-title" id="content-title"></div>
       <div class="seq-title" id="seq-title"></div>
@@ -79,7 +79,7 @@
     <p class="note">Paiement sécurisé via KKiaPay (Mobile Money &amp; cartes)</p>
   </div>
 
-  <div class="success" id="success-view">
+  <div id="success-view">
     <div class="checkmark">✅</div>
     <h2>Paiement validé !</h2>
     <p>Retourne dans l'app KONNIEVENCE TV<br>et clique sur "J'ai déjà payé"</p>
@@ -87,9 +87,7 @@
 
   <script>
     const SUPABASE_URL = "https://njuujvfqdquilsigydje.supabase.co";
-    const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5qdXVqdmZxZHF1aWxzaWd5ZGplIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDU0MDk4MDMsImV4cCI6MjA2MDk4NTgwM30.iHbBYxNEpUgj7oT5MSePoBt9tSIE3FOxnalG74gGv_Y";
-    const KKIAPAY_PUBLIC_KEY = "8a9f0c606dab11ef8c740a97cfe6bfa3";
-    const KKIAPAY_SANDBOX = false;
+    const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5qdXVqdmZxZHF1aWxzaWd5ZGplIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzc5NTk0NzEsImV4cCI6MjA5MzUzNTQ3MX0.-8Mw8aA82unDDXo0DE-7hmHtdDQxCZ7kGj-TlLDOHYo";
 
     const params = new URLSearchParams(window.location.search);
     const sequenceId = params.get("sequenceId");
@@ -97,6 +95,8 @@
 
     let seqData = null;
     let userId = null;
+    let kkiapayKey = null;
+    let kkiapaySandbox = false;
 
     function showError(msg) {
       document.getElementById("loading-view").style.display = "none";
@@ -106,19 +106,35 @@
 
     async function init() {
       if (!sequenceId || !accessToken) {
-        showError("Paramètres manquants.");
+        showError("Paramètres manquants. Reviens dans l'app et réessaie.");
         return;
       }
 
       const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
-      // Vérifier l'utilisateur
+      // Vérifier l'utilisateur via son token
       const { data: { user }, error: userErr } = await supabase.auth.getUser(accessToken);
       if (userErr || !user) {
         showError("Session expirée. Reviens dans l'app et réessaie.");
         return;
       }
       userId = user.id;
+
+      // Récupérer la clé KKiaPay depuis la Edge Function existante
+      try {
+        const res = await fetch(SUPABASE_URL + "/functions/v1/kkiapay-config", {
+          headers: {
+            "Authorization": "Bearer " + accessToken,
+            "apikey": SUPABASE_ANON_KEY
+          }
+        });
+        const config = await res.json();
+        kkiapayKey = config.publicKey;
+        kkiapaySandbox = !!config.sandbox;
+      } catch(e) {
+        showError("Impossible de charger la configuration de paiement.");
+        return;
+      }
 
       // Récupérer la séquence
       const { data: seq, error: seqErr } = await supabase
@@ -133,7 +149,7 @@
       }
       seqData = seq;
 
-      // Afficher
+      // Afficher les infos
       document.getElementById("content-title").textContent = seq.contents?.title ?? "";
       document.getElementById("seq-title").textContent =
         "Séquence " + seq.sequence_number + (seq.title ? " · " + seq.title : "");
@@ -146,18 +162,15 @@
 
       document.getElementById("loading-view").style.display = "none";
       document.getElementById("payment-view").style.display = "flex";
-      document.getElementById("payment-view").style.flexDirection = "column";
-      document.getElementById("payment-view").style.alignItems = "center";
-      document.getElementById("payment-view").style.width = "100%";
     }
 
     function pay() {
-      if (!seqData) return;
+      if (!seqData || !kkiapayKey) return;
       openKkiapayWidget({
         amount: Math.max(seqData.price_fcfa, 100),
         position: "center",
-        key: KKIAPAY_PUBLIC_KEY,
-        sandbox: KKIAPAY_SANDBOX,
+        key: kkiapayKey,
+        sandbox: kkiapaySandbox,
         data: (seqData.contents?.title ?? "") + " — Séquence " + seqData.sequence_number,
         theme: "#1675AD"
       });
