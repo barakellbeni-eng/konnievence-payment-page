@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+  <title>Paiement — KONNIEVENCE TV</title>
+  <script src="https://cdn.kkiapay.me/k.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #141414;
+      color: #fff;
+      font-family: -apple-system, BlinkMacSystemFont, 'Inter', sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .logo { font-size: 20px; font-weight: 900; letter-spacing: 2px; margin-bottom: 32px; }
+    .logo span { color: #1675AD; }
+    .card {
+      background: #1e1e1e;
+      border: 1px solid #2e2e2e;
+      border-radius: 16px;
+      padding: 24px;
+      width: 100%;
+      max-width: 400px;
+      margin-bottom: 20px;
+    }
+    .content-title { color: #888; font-size: 13px; margin-bottom: 4px; }
+    .seq-title { color: #fff; font-size: 16px; font-weight: 700; margin-bottom: 16px; }
+    .price { font-size: 40px; font-weight: 900; color: #1675AD; }
+    .currency { font-size: 16px; font-weight: 400; color: #888; }
+    .pay-btn {
+      background: #1675AD;
+      color: #fff;
+      border: none;
+      padding: 16px 32px;
+      border-radius: 12px;
+      font-size: 16px;
+      font-weight: 800;
+      width: 100%;
+      max-width: 400px;
+      cursor: pointer;
+      margin-bottom: 12px;
+      display: none;
+    }
+    .pay-btn:active { opacity: 0.8; }
+    .note { color: #555; font-size: 12px; text-align: center; max-width: 400px; }
+    .loading { color: #888; font-size: 14px; }
+    .error { color: #e74c3c; font-size: 14px; text-align: center; max-width: 400px; }
+    .success { display: none; text-align: center; padding: 40px 20px; }
+    .success h2 { font-size: 24px; margin-bottom: 8px; }
+    .success p { color: #888; font-size: 14px; line-height: 1.6; }
+    .checkmark { font-size: 60px; margin-bottom: 16px; }
+  </style>
+</head>
+<body>
+  <div class="logo">KONNIEVENCE <span>TV</span></div>
+
+  <div id="loading-view">
+    <p class="loading">Chargement...</p>
+  </div>
+
+  <div id="error-view" style="display:none">
+    <p class="error" id="error-msg">Une erreur est survenue.</p>
+  </div>
+
+  <div id="payment-view" style="display:none">
+    <div class="card">
+      <div class="content-title" id="content-title"></div>
+      <div class="seq-title" id="seq-title"></div>
+      <div class="price" id="seq-price"></div>
+    </div>
+    <button class="pay-btn" id="pay-btn" onclick="pay()">Payer</button>
+    <p class="note">Paiement sécurisé via KKiaPay (Mobile Money &amp; cartes)</p>
+  </div>
+
+  <div class="success" id="success-view">
+    <div class="checkmark">✅</div>
+    <h2>Paiement validé !</h2>
+    <p>Retourne dans l'app KONNIEVENCE TV<br>et clique sur "J'ai déjà payé"</p>
+  </div>
+
+  <script>
+    const SUPABASE_URL = "https://njuujvfqdquilsigydje.supabase.co";
+    const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5qdXVqdmZxZHF1aWxzaWd5ZGplIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDU0MDk4MDMsImV4cCI6MjA2MDk4NTgwM30.iHbBYxNEpUgj7oT5MSePoBt9tSIE3FOxnalG74gGv_Y";
+    const KKIAPAY_PUBLIC_KEY = "8a9f0c606dab11ef8c740a97cfe6bfa3";
+    const KKIAPAY_SANDBOX = false;
+
+    const params = new URLSearchParams(window.location.search);
+    const sequenceId = params.get("sequenceId");
+    const accessToken = params.get("access_token");
+
+    let seqData = null;
+    let userId = null;
+
+    function showError(msg) {
+      document.getElementById("loading-view").style.display = "none";
+      document.getElementById("error-view").style.display = "block";
+      document.getElementById("error-msg").textContent = msg;
+    }
+
+    async function init() {
+      if (!sequenceId || !accessToken) {
+        showError("Paramètres manquants.");
+        return;
+      }
+
+      const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+      // Vérifier l'utilisateur
+      const { data: { user }, error: userErr } = await supabase.auth.getUser(accessToken);
+      if (userErr || !user) {
+        showError("Session expirée. Reviens dans l'app et réessaie.");
+        return;
+      }
+      userId = user.id;
+
+      // Récupérer la séquence
+      const { data: seq, error: seqErr } = await supabase
+        .from("sequences")
+        .select("*, contents(title)")
+        .eq("id", sequenceId)
+        .single();
+
+      if (seqErr || !seq) {
+        showError("Séquence introuvable.");
+        return;
+      }
+      seqData = seq;
+
+      // Afficher
+      document.getElementById("content-title").textContent = seq.contents?.title ?? "";
+      document.getElementById("seq-title").textContent =
+        "Séquence " + seq.sequence_number + (seq.title ? " · " + seq.title : "");
+      document.getElementById("seq-price").innerHTML =
+        seq.price_fcfa + ' <span style="font-size:16px;font-weight:400;color:#888">FCFA</span>';
+
+      const btn = document.getElementById("pay-btn");
+      btn.textContent = "Payer " + seq.price_fcfa + " FCFA";
+      btn.style.display = "block";
+
+      document.getElementById("loading-view").style.display = "none";
+      document.getElementById("payment-view").style.display = "flex";
+      document.getElementById("payment-view").style.flexDirection = "column";
+      document.getElementById("payment-view").style.alignItems = "center";
+      document.getElementById("payment-view").style.width = "100%";
+    }
+
+    function pay() {
+      if (!seqData) return;
+      openKkiapayWidget({
+        amount: Math.max(seqData.price_fcfa, 100),
+        position: "center",
+        key: KKIAPAY_PUBLIC_KEY,
+        sandbox: KKIAPAY_SANDBOX,
+        data: (seqData.contents?.title ?? "") + " — Séquence " + seqData.sequence_number,
+        theme: "#1675AD"
+      });
+    }
+
+    addKkiapayListener("success", async function(response) {
+      const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+        global: { headers: { Authorization: "Bearer " + accessToken } }
+      });
+
+      await supabase.from("purchases").insert({
+        user_id: userId,
+        sequence_id: sequenceId,
+        amount_fcfa: seqData.price_fcfa,
+        payment_status: "completed",
+        kkiapay_transaction_id: response.transactionId
+      });
+
+      document.getElementById("payment-view").style.display = "none";
+      document.getElementById("success-view").style.display = "block";
+    });
+
+    addKkiapayListener("failed", function() {
+      alert("Paiement échoué. Réessaie.");
+    });
+
+    init();
+  </script>
+</body>
+</html>
